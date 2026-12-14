@@ -1,0 +1,8 @@
+services:
+  roomi-designs:
+    build: .
+    image: roomi-designs:latest
+    container_name: roomi-designs
+    ports:
+      - "8081:8081"
+    restart: unless-stopped

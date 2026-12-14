@@ -1,0 +1,79 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: roomi-designs
+  REGISTRY: ghcr.io
+
+jobs:
+  build-and-test:
+    name: Build & smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: ${{ env.IMAGE_NAME }}:ci
+          load: true
+
+      - name: Run container on port 8081
+        run: docker run -d --name roomi-ci -p 8081:8081 ${{ env.IMAGE_NAME }}:ci
+
+      - name: Wait for container to be healthy
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS http://localhost:8081/ > /dev/null; then
+              echo "Site is up"; exit 0
+            fi
+            echo "Waiting for app... ($i)"; sleep 3
+          done
+          echo "Site did not come up in time"; docker logs roomi-ci; exit 1
+
+      - name: Tear down
+        if: always()
+        run: docker rm -f roomi-ci || true
+
+  publish:
+    name: Build & push image
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:latest
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
